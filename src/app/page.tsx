@@ -30,14 +30,49 @@ export default function Home() {
   const [originalData, setOriginalData] = useState<string>("{\n  \"name\": \"World\"\n}");
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
 
-  // UI States
+  // UI / Collapsible Panel States
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState<boolean>(false);
   const [newTemplateName, setNewTemplateName] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
+  const [collapsed, setCollapsed] = useState<{
+    template: boolean;
+    data: boolean;
+    preview: boolean;
+  }>({
+    template: false,
+    data: false,
+    preview: false,
+  });
+
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const jsonEditorRef = useRef<any>(null);
+
+  // Monaco Editor Instance Hooks
+  const [ejsEditor, setEjsEditor] = useState<any>(null);
+  const [jsonDataEditor, setJsonDataEditor] = useState<any>(null);
+
+  // Trigger editor layout refresh when collapse state changes or screen resizes
+  useEffect(() => {
+    const handleResize = () => {
+      if (ejsEditor) ejsEditor.layout();
+      if (jsonDataEditor) jsonDataEditor.layout();
+    };
+    
+    // Add layout trigger for resizing
+    window.addEventListener("resize", handleResize);
+    
+    // Force redraw layout when panel states change
+    const timer = setTimeout(() => {
+      handleResize();
+    }, 150);
+
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      clearTimeout(timer);
+    };
+  }, [collapsed, ejsEditor, jsonDataEditor]);
 
   // Monaco Editor Options
   const editorOptions = {
@@ -65,6 +100,7 @@ export default function Home() {
 
   const handleJsonEditorMount = (editor: any) => {
     jsonEditorRef.current = editor;
+    setJsonDataEditor(editor);
   };
 
   // Load saved templates list on mount (client-side only)
@@ -259,6 +295,34 @@ export default function Home() {
     }
   };
 
+  // Panel Collapsible Actions
+  const togglePanel = (panel: "template" | "data" | "preview") => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [panel]: !prev[panel] };
+      // Ensure at least one panel remains visible
+      if (next.template && next.data && next.preview) {
+        return prev;
+      }
+      return next;
+    });
+  };
+
+  const focusPanel = (panel: "template" | "data" | "preview") => {
+    setCollapsed({
+      template: panel !== "template",
+      data: panel !== "data",
+      preview: panel !== "preview",
+    });
+  };
+
+  const expandAllPanels = () => {
+    setCollapsed({
+      template: false,
+      data: false,
+      preview: false,
+    });
+  };
+
   // Intercept Keyboard Shortcuts (Ctrl+S / Ctrl+Enter)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -321,7 +385,7 @@ export default function Home() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col p-6 gap-6 relative overflow-x-hidden">
+    <div className="min-h-screen h-auto lg:h-screen lg:max-h-screen flex flex-col p-6 gap-6 relative overflow-y-auto lg:overflow-hidden w-full max-w-full overflow-x-hidden">
       
       {/* Sidebar Drawer Backdrop overlay */}
       {isSidebarOpen && (
@@ -445,81 +509,120 @@ export default function Home() {
       )}
 
       {/* Header View */}
-      <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-4 flex-wrap">
+      <header className="flex flex-col gap-4 border-b border-surface-border/50 pb-4">
+        {/* Top Row: Logo/Title & Actions */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-accent to-purple-500 bg-clip-text text-transparent tracking-tight">
+              EJS Playground
+            </h1>
+            <div className="flex items-center gap-1.5 bg-surface border border-surface-border px-2.5 py-0.5 rounded-full text-[11px] font-medium text-gray-300 select-none">
+              <span className="truncate max-w-[120px]">{activeTemplateName}</span>
+              {hasUnsavedChanges ? (
+                <div className="flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  <span className="text-[10px] text-amber-500/80 font-semibold">Edited</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  <span className="text-[10px] text-success/80 font-semibold">Saved</span>
+                </div>
+              )}
+            </div>
+          </div>
+          
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              onClick={handleNewTemplate}
+              className="flex-1 sm:flex-initial bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white font-medium py-2 px-3.5 rounded-lg transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer"
+              title="Start with new empty workspace"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              New
+            </button>
+
+            <button
+              onClick={handleQuickSave}
+              className={`flex-1 sm:flex-initial font-medium py-2 px-3.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer ${hasUnsavedChanges ? "bg-accent/15 border border-accent text-accent hover:bg-accent/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
+              title="Save current workspace changes (Ctrl+S)"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+              Save
+            </button>
+            
+            <button
+              onClick={handleCompile}
+              disabled={isCompiling || !!jsonError}
+              className="flex-1 sm:flex-initial bg-accent hover:bg-accent-hover text-white font-medium py-2 px-4.5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-accent/20 text-xs sm:text-sm cursor-pointer"
+              title="Compile template to visual iframe (Ctrl+Enter)"
+            >
+              {isCompiling ? (
+                <svg className="animate-spin h-3.5 w-3.5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+              ) : (
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+              )}
+              Compile
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom Row: Library & Layout Toggles */}
+        <div className="flex items-center gap-3 flex-wrap w-full">
           {/* Library Button */}
           <button
             onClick={() => setIsSidebarOpen(true)}
-            className="p-2.5 bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white rounded-lg transition-colors flex items-center justify-center gap-2 group"
+            className="p-2 bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white rounded-lg transition-colors flex items-center justify-center gap-2 group cursor-pointer"
             title="Open Template Library"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="group-hover:scale-105 transition-transform"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
-            <span className="text-sm font-semibold">Library</span>
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="group-hover:scale-105 transition-transform text-accent"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span className="text-xs font-semibold">Library</span>
             {savedTemplates.length > 0 && (
-              <span className="bg-accent/20 text-accent border border-accent/30 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+              <span className="bg-accent/20 text-accent border border-accent/30 text-[9px] px-1.5 py-0.5 rounded-full font-bold">
                 {savedTemplates.length}
               </span>
             )}
           </button>
           
-          <div className="h-6 w-px bg-surface-border hidden sm:block" />
-          
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-accent to-purple-500 bg-clip-text text-transparent">
-                EJS Playground
-              </h1>
-              <div className="flex items-center gap-1.5 bg-surface-border/20 border border-surface-border/40 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-gray-300 select-none">
-                <span className="truncate max-w-[120px]">{activeTemplateName}</span>
-                {hasUnsavedChanges ? (
-                  <div className="flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                    <span className="text-[10px] text-amber-500/80 font-semibold">Edited</span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="text-[10px] text-success/80 font-semibold">Saved</span>
-                  </div>
-                )}
-              </div>
-            </div>
-            <p className="text-sm text-gray-400 mt-1">Instantly compile and preview Embedded JavaScript templates.</p>
-          </div>
-        </div>
-        
-        <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
-          <button
-            onClick={handleNewTemplate}
-            className="flex-1 sm:flex-initial bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white font-medium py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-1.5 text-sm"
-            title="Start with new empty workspace"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
-            New
-          </button>
+          <div className="h-5 w-px bg-surface-border/60" />
 
-          <button
-            onClick={handleQuickSave}
-            className={`flex-1 sm:flex-initial font-medium py-2 px-4 rounded-lg transition-all flex items-center justify-center gap-1.5 text-sm cursor-pointer ${hasUnsavedChanges ? "bg-accent/15 border border-accent text-accent hover:bg-accent/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
-            title="Save current workspace changes (Ctrl+S)"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-            Save
-          </button>
-          
-          <button
-            onClick={handleCompile}
-            disabled={isCompiling || !!jsonError}
-            className="flex-1 sm:flex-initial bg-accent hover:bg-accent-hover text-white font-medium py-2 px-5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-accent/20 text-sm"
-            title="Compile template to visual iframe (Ctrl+Enter)"
-          >
-            {isCompiling ? (
-              <svg className="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-            ) : (
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+          {/* Collapsible Panel Quick Controls */}
+          <div className="flex bg-surface border border-surface-border rounded-lg p-0.5 select-none items-center">
+            <button
+              onClick={() => togglePanel("template")}
+              className={`text-[10px] sm:text-xs px-2.5 py-1.5 rounded-md transition-all cursor-pointer ${!collapsed.template ? "bg-surface-border text-white font-medium shadow-xs" : "text-gray-400 hover:text-gray-200"}`}
+              title="Toggle EJS Template Panel"
+            >
+              Template
+            </button>
+            <button
+              onClick={() => togglePanel("data")}
+              className={`text-[10px] sm:text-xs px-2.5 py-1.5 rounded-md transition-all cursor-pointer ${!collapsed.data ? "bg-surface-border text-white font-medium shadow-xs" : "text-gray-400 hover:text-gray-200"}`}
+              title="Toggle JSON Data Panel"
+            >
+              Data
+            </button>
+            <button
+              onClick={() => togglePanel("preview")}
+              className={`text-[10px] sm:text-xs px-2.5 py-1.5 rounded-md transition-all cursor-pointer ${!collapsed.preview ? "bg-surface-border text-white font-medium shadow-xs" : "text-gray-400 hover:text-gray-200"}`}
+              title="Toggle Visual Output Panel"
+            >
+              Preview
+            </button>
+            {(collapsed.template || collapsed.data || collapsed.preview) && (
+              <>
+                <div className="w-px h-3.5 bg-surface-border/60 mx-1.5" />
+                <button
+                  onClick={expandAllPanels}
+                  className="text-[10px] sm:text-xs px-2.5 py-1 text-accent hover:text-white rounded-md transition-colors cursor-pointer flex items-center gap-1 font-semibold"
+                  title="Expand all panels"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+                  All
+                </button>
+              </>
             )}
-            Compile
-          </button>
+          </div>
         </div>
       </header>
 
@@ -530,18 +633,51 @@ export default function Home() {
         </div>
       )}
 
-      <main className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1 h-[calc(100vh-160px)]">
+      {/* Main Workspace with Collapsible Panels */}
+      <main className="flex flex-col lg:flex-row gap-6 w-full h-auto lg:flex-1 lg:h-0 lg:overflow-hidden items-stretch max-w-full">
+        
+        {/* Collapsed EJS Template tab */}
+        {collapsed.template && (
+          <div 
+            onClick={() => togglePanel("template")}
+            className="w-full lg:w-12 h-12 lg:h-full bg-surface/40 hover:bg-surface-border/40 border border-surface-border rounded-xl flex flex-row lg:flex-col items-center py-0 lg:py-5 px-4 lg:px-0 cursor-pointer transition-all duration-300 group text-gray-400 hover:text-white select-none shrink-0"
+            title="Expand EJS Template"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="mr-3 lg:mr-0 mb-0 lg:mb-8 group-hover:scale-110 transition-transform text-accent"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <div className="font-semibold text-[10px] tracking-widest uppercase [writing-mode:horizontal-tb] lg:[writing-mode:vertical-lr] lg:rotate-180 flex items-center gap-2">
+              <span className="text-accent">EJS</span> Template
+            </div>
+          </div>
+        )}
+
         {/* Template Input Section */}
-        <section className="flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl">
+        <section className={`flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl min-w-0 transition-all duration-300 w-full h-[450px] min-h-[350px] shrink-0 lg:flex-1 lg:w-auto lg:h-full lg:min-h-0 lg:shrink ${collapsed.template ? "hidden" : ""}`}>
           <div className="flex items-center justify-between p-3 border-b border-surface-border bg-surface-border/30">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/></svg>
               EJS Template
             </h2>
-            <label className="cursor-pointer text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300">
-              Upload .ejs
-              <input type="file" accept=".ejs,.txt,.html" className="hidden" onChange={(e) => handleFileUpload(e, setTemplate)} />
-            </label>
+            <div className="flex items-center gap-2">
+              <label className="cursor-pointer text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300">
+                Upload .ejs
+                <input type="file" accept=".ejs,.txt,.html" className="hidden" onChange={(e) => handleFileUpload(e, setTemplate)} />
+              </label>
+              <div className="h-4 w-px bg-surface-border/60 mx-1" />
+              <button
+                onClick={() => focusPanel("template")}
+                title="Focus Template Panel (Full Screen)"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+              </button>
+              <button
+                onClick={() => togglePanel("template")}
+                title="Collapse Panel"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            </div>
           </div>
           <div className="flex-1 relative overflow-hidden">
             <Editor
@@ -550,14 +686,29 @@ export default function Home() {
               theme="vs-dark"
               value={template}
               onChange={(val) => setTemplate(val || "")}
+              onMount={(editor) => setEjsEditor(editor)}
               options={editorOptions}
               loading={editorLoadingPlaceholder}
             />
           </div>
         </section>
 
+        {/* Collapsed JSON Data tab */}
+        {collapsed.data && (
+          <div 
+            onClick={() => togglePanel("data")}
+            className="w-full lg:w-12 h-12 lg:h-full bg-surface/40 hover:bg-surface-border/40 border border-surface-border rounded-xl flex flex-row lg:flex-col items-center py-0 lg:py-5 px-4 lg:px-0 cursor-pointer transition-all duration-300 group text-gray-400 hover:text-white select-none shrink-0"
+            title="Expand JSON Data"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="mr-3 lg:mr-0 mb-0 lg:mb-8 group-hover:scale-110 transition-transform text-accent"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <div className="font-semibold text-[10px] tracking-widest uppercase [writing-mode:horizontal-tb] lg:[writing-mode:vertical-lr] lg:rotate-180 flex items-center gap-2">
+              <span className="text-accent">JSON</span> Mock Data
+            </div>
+          </div>
+        )}
+
         {/* JSON Data Section */}
-        <section className="flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl">
+        <section className={`flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl min-w-0 transition-all duration-300 w-full h-[450px] min-h-[350px] shrink-0 lg:flex-1 lg:w-auto lg:h-full lg:min-h-0 lg:shrink ${collapsed.data ? "hidden" : ""}`}>
           <div className="flex items-center justify-between p-3 border-b border-surface-border bg-surface-border/30">
             <div className="flex items-center gap-3">
               <h2 className="text-sm font-semibold flex items-center gap-2">
@@ -581,6 +732,21 @@ export default function Home() {
                 Upload .json
                 <input type="file" accept=".json,.txt" className="hidden" onChange={(e) => handleFileUpload(e, setData)} />
               </label>
+              <div className="h-4 w-px bg-surface-border/60 mx-1" />
+              <button
+                onClick={() => focusPanel("data")}
+                title="Focus JSON Panel (Full Screen)"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+              </button>
+              <button
+                onClick={() => togglePanel("data")}
+                title="Collapse Panel"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden">
@@ -597,8 +763,22 @@ export default function Home() {
           </div>
         </section>
 
+        {/* Collapsed Visual Output tab */}
+        {collapsed.preview && (
+          <div 
+            onClick={() => togglePanel("preview")}
+            className="w-full lg:w-12 h-12 lg:h-full bg-surface/40 hover:bg-surface-border/40 border border-surface-border rounded-xl flex flex-row lg:flex-col items-center py-0 lg:py-5 px-4 lg:px-0 cursor-pointer transition-all duration-300 group text-gray-400 hover:text-white select-none shrink-0"
+            title="Expand Visual Output"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="mr-3 lg:mr-0 mb-0 lg:mb-8 group-hover:scale-110 transition-transform text-accent"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <div className="font-semibold text-[10px] tracking-widest uppercase [writing-mode:horizontal-tb] lg:[writing-mode:vertical-lr] lg:rotate-180 flex items-center gap-2">
+              <span className="text-accent">Visual</span> Output
+            </div>
+          </div>
+        )}
+
         {/* Output Preview Section */}
-        <section className="flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl">
+        <section className={`flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl min-w-0 transition-all duration-300 w-full h-[450px] min-h-[350px] shrink-0 lg:flex-1 lg:w-auto lg:h-full lg:min-h-0 lg:shrink ${collapsed.preview ? "hidden" : ""}`}>
           <div className="flex items-center justify-between p-3 border-b border-surface-border bg-surface-border/30">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>
@@ -632,6 +812,21 @@ export default function Home() {
                 className="p-1.5 text-gray-400 hover:text-white bg-surface-border hover:bg-surface-border/80 rounded transition-colors cursor-pointer"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              </button>
+              <div className="h-4 w-px bg-surface-border/60 mx-1" />
+              <button
+                onClick={() => focusPanel("preview")}
+                title="Focus Preview Panel (Full Screen)"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+              </button>
+              <button
+                onClick={() => togglePanel("preview")}
+                title="Collapse Panel"
+                className="p-1 hover:bg-surface-border/50 text-gray-400 hover:text-white rounded transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
               </button>
             </div>
           </div>
