@@ -2,6 +2,14 @@
 
 import React, { useState, useEffect, useRef } from "react";
 
+interface SavedTemplate {
+  id: string;
+  name: string;
+  template: string;
+  data: string;
+  updatedAt: number;
+}
+
 export default function Home() {
   const [template, setTemplate] = useState<string>("<h1>Hello <%= name %>!</h1>\n<p>Welcome to the EJS Playground.</p>");
   const [data, setData] = useState<string>("{\n  \"name\": \"World\"\n}");
@@ -11,7 +19,40 @@ export default function Home() {
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"visual" | "raw">("visual");
 
+  // Local Storage Library States
+  const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
+  const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
+  const [activeTemplateName, setActiveTemplateName] = useState<string>("Untitled Template");
+  
+  // Track original content for unsaved change detection
+  const [originalTemplate, setOriginalTemplate] = useState<string>("<h1>Hello <%= name %>!</h1>\n<p>Welcome to the EJS Playground.</p>");
+  const [originalData, setOriginalData] = useState<string>("{\n  \"name\": \"World\"\n}");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+
+  // UI States
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState<boolean>(false);
+  const [newTemplateName, setNewTemplateName] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  // Load saved templates list on mount (client-side only)
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("ejs_saved_templates");
+      if (stored) {
+        setSavedTemplates(JSON.parse(stored));
+      }
+    } catch (e) {
+      console.error("Failed to load saved templates", e);
+    }
+  }, []);
+
+  // Compute if active workspace contains unsaved changes
+  useEffect(() => {
+    setHasUnsavedChanges(template !== originalTemplate || data !== originalData);
+  }, [template, data, originalTemplate, originalData]);
 
   // Validate JSON on change
   useEffect(() => {
@@ -69,9 +110,127 @@ export default function Home() {
     }
   };
 
-  // Keyboard shortcut Ctrl+Enter to compile
+  // Helper to persist templates list
+  const saveListToLocalStorage = (list: SavedTemplate[]) => {
+    try {
+      localStorage.setItem("ejs_saved_templates", JSON.stringify(list));
+      setSavedTemplates(list);
+    } catch (e) {
+      console.error("Failed to write templates to localStorage", e);
+    }
+  };
+
+  // Overwrite existing template, or prompt to name if new
+  const handleQuickSave = () => {
+    if (activeTemplateId) {
+      const updated = savedTemplates.map((item) => {
+        if (item.id === activeTemplateId) {
+          return {
+            ...item,
+            template,
+            data,
+            updatedAt: Date.now(),
+          };
+        }
+        return item;
+      });
+      saveListToLocalStorage(updated);
+      setOriginalTemplate(template);
+      setOriginalData(data);
+    } else {
+      setNewTemplateName("");
+      setIsSaveModalOpen(true);
+    }
+  };
+
+  // Create a brand new template entry in storage
+  const handleSaveAs = (name: string) => {
+    if (!name.trim()) return;
+    const newId = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 11);
+    const newTemplateItem: SavedTemplate = {
+      id: newId,
+      name: name.trim(),
+      template,
+      data,
+      updatedAt: Date.now(),
+    };
+    const updated = [newTemplateItem, ...savedTemplates];
+    saveListToLocalStorage(updated);
+    setActiveTemplateId(newId);
+    setActiveTemplateName(name.trim());
+    setOriginalTemplate(template);
+    setOriginalData(data);
+    setIsSaveModalOpen(false);
+  };
+
+  // Load a selected template into editor
+  const handleLoadTemplate = (item: SavedTemplate) => {
+    if (hasUnsavedChanges) {
+      if (!confirm("You have unsaved changes in your active workspace. Load this template anyway?")) {
+        return;
+      }
+    }
+    setTemplate(item.template);
+    setData(item.data);
+    setActiveTemplateId(item.id);
+    setActiveTemplateName(item.name);
+    setOriginalTemplate(item.template);
+    setOriginalData(item.data);
+    setError(null);
+    setHtmlOutput("");
+    setIsSidebarOpen(false);
+  };
+
+  // Delete template with confirmation
+  const handleDeleteTemplate = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (confirm("Are you sure you want to delete this template from your local library?")) {
+      const updated = savedTemplates.filter((item) => item.id !== id);
+      saveListToLocalStorage(updated);
+      if (activeTemplateId === id) {
+        setActiveTemplateId(null);
+        setActiveTemplateName("Untitled Template");
+        // Keep active code intact, but original is reset so it shows unsaved changes state
+        setOriginalTemplate("");
+        setOriginalData("");
+      }
+    }
+  };
+
+  // Start with a clean slate
+  const handleNewTemplate = () => {
+    if (hasUnsavedChanges) {
+      if (!confirm("You have unsaved changes. Are you sure you want to discard them and start new?")) {
+        return;
+      }
+    }
+    const defaultTemplate = "<h1>Hello <%= name %>!</h1>\n<p>Welcome to the EJS Playground.</p>";
+    const defaultData = "{\n  \"name\": \"World\"\n}";
+    setTemplate(defaultTemplate);
+    setData(defaultData);
+    setActiveTemplateId(null);
+    setActiveTemplateName("Untitled Template");
+    setOriginalTemplate(defaultTemplate);
+    setOriginalData(defaultData);
+    setError(null);
+    setHtmlOutput("");
+    if (iframeRef.current) {
+      const doc = iframeRef.current.contentDocument;
+      if (doc) {
+        doc.open();
+        doc.write("");
+        doc.close();
+      }
+    }
+  };
+
+  // Intercept Keyboard Shortcuts (Ctrl+S / Ctrl+Enter)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+        e.preventDefault();
+        handleQuickSave();
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         handleCompile();
@@ -79,13 +238,13 @@ export default function Home() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [template, data]);
+  }, [template, data, activeTemplateId, savedTemplates, originalTemplate, originalData]);
 
+  // File Upload Handlers
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, setter: React.Dispatch<React.SetStateAction<string>>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Check 5MB limit on client side too
     if (file.size > 5 * 1024 * 1024) {
       alert("File is too large. Maximum size is 5MB.");
       return;
@@ -99,13 +258,12 @@ export default function Home() {
       }
     };
     reader.readAsText(file);
-    // reset input
     e.target.value = "";
   };
 
   const handleCopyOutput = () => {
     navigator.clipboard.writeText(htmlOutput).then(() => {
-      // Could show a toast here
+      // Done
     });
   };
 
@@ -115,27 +273,212 @@ export default function Home() {
     window.open(url, "_blank");
   };
 
+  // Filter templates list by search query
+  const filteredTemplates = savedTemplates.filter((item) =>
+    item.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
-    <div className="min-h-screen flex flex-col p-6 gap-6">
-      <header className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-accent to-purple-500 bg-clip-text text-transparent">
-            EJS Playground
-          </h1>
-          <p className="text-sm text-gray-400 mt-1">Instantly compile and preview Embedded JavaScript templates.</p>
+    <div className="min-h-screen flex flex-col p-6 gap-6 relative overflow-x-hidden">
+      
+      {/* Sidebar Drawer Backdrop overlay */}
+      {isSidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40 transition-opacity duration-300"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
+      {/* Library Sidebar Drawer */}
+      <aside className={`fixed inset-y-0 left-0 w-80 bg-surface/95 backdrop-blur-md border-r border-surface-border z-50 transition-all duration-300 flex flex-col shadow-2xl ${isSidebarOpen ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`}>
+        <div className="flex items-center justify-between p-4 border-b border-surface-border">
+          <h2 className="text-lg font-bold flex items-center gap-2 text-white">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="m20 20-1.5-3.5L15 15l-3.5-1.5L15 12l1.5-3.5L18 12l3.5 1.5-3.5 1.5Z"/><path d="M22 10v6H2v-6a2 2 0 0 1 2-2h4l2-3h4l2 3h4a2 2 0 0 1 2 2z"/><path d="M12 17a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>
+            Library List
+          </h2>
+          <button 
+            onClick={() => setIsSidebarOpen(false)}
+            className="p-1.5 hover:bg-surface-border/50 rounded-lg transition-colors text-gray-400 hover:text-white"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
         </div>
-        <button
-          onClick={handleCompile}
-          disabled={isCompiling || !!jsonError}
-          className="bg-accent hover:bg-accent-hover text-white font-medium py-2 px-6 rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-accent/20"
-        >
-          {isCompiling ? (
-            <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+
+        {/* Library Search */}
+        <div className="p-3 border-b border-surface-border bg-surface-border/10">
+          <div className="relative">
+            <input
+              type="text"
+              placeholder="Search templates..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-background border border-surface-border rounded-lg pl-9 pr-3 py-2 text-sm focus:outline-none focus:border-accent transition-colors text-white"
+            />
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="absolute left-3 top-3 text-gray-500"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </div>
+        </div>
+
+        {/* Library Items */}
+        <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+          {filteredTemplates.length === 0 ? (
+            <div className="text-center py-10 text-sm text-gray-500">
+              {searchQuery ? "No matching templates" : "Your library is empty"}
+            </div>
           ) : (
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+            filteredTemplates.map((item) => (
+              <div
+                key={item.id}
+                onClick={() => handleLoadTemplate(item)}
+                className={`group flex flex-col gap-1.5 p-3.5 rounded-lg border text-left cursor-pointer transition-all ${activeTemplateId === item.id ? "border-accent bg-accent/5 hover:bg-accent/10" : "border-surface-border bg-surface-border/10 hover:bg-surface-border/30"}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-sm truncate max-w-[190px] text-white">
+                    {item.name}
+                  </span>
+                  <button
+                    onClick={(e) => handleDeleteTemplate(item.id, e)}
+                    className="opacity-0 group-hover:opacity-100 p-1 hover:bg-error/25 hover:text-error text-gray-400 rounded transition-all"
+                    title="Delete template"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+                  </button>
+                </div>
+                <span className="text-[10px] text-gray-400">
+                  Modified {new Date(item.updatedAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+                </span>
+              </div>
+            ))
           )}
-          Compile (Ctrl+Enter)
-        </button>
+        </div>
+      </aside>
+
+      {/* Save Template Modal */}
+      {isSaveModalOpen && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4 transition-opacity duration-300">
+          <div 
+            className="bg-surface border border-surface-border rounded-xl w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-4 border-b border-surface-border bg-surface-border/20">
+              <h3 className="font-bold text-lg text-white">Save Template As</h3>
+              <button 
+                onClick={() => setIsSaveModalOpen(false)}
+                className="p-1 hover:bg-surface-border/50 rounded-lg transition-colors text-gray-400 hover:text-white"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              </button>
+            </div>
+            <form onSubmit={(e) => { e.preventDefault(); handleSaveAs(newTemplateName); }} className="p-4 flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs text-gray-400 font-semibold">Template Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Task Complete Notification"
+                  value={newTemplateName}
+                  onChange={(e) => setNewTemplateName(e.target.value)}
+                  className="bg-background border border-surface-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-accent transition-colors text-white"
+                  autoFocus
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-3 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSaveModalOpen(false)}
+                  className="px-4 py-2 text-sm bg-surface-border hover:bg-surface-border/80 rounded-lg transition-colors text-gray-300 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newTemplateName.trim()}
+                  className="px-4 py-2 text-sm bg-accent hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors text-white font-medium"
+                >
+                  Save Template
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Header View */}
+      <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 flex-wrap">
+          {/* Library Button */}
+          <button
+            onClick={() => setIsSidebarOpen(true)}
+            className="p-2.5 bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white rounded-lg transition-colors flex items-center justify-center gap-2 group"
+            title="Open Template Library"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="group-hover:scale-105 transition-transform"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span className="text-sm font-semibold">Library</span>
+            {savedTemplates.length > 0 && (
+              <span className="bg-accent/20 text-accent border border-accent/30 text-[10px] px-1.5 py-0.5 rounded-full font-bold">
+                {savedTemplates.length}
+              </span>
+            )}
+          </button>
+          
+          <div className="h-6 w-px bg-surface-border hidden sm:block" />
+          
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-3xl font-bold bg-gradient-to-r from-accent to-purple-500 bg-clip-text text-transparent">
+                EJS Playground
+              </h1>
+              <div className="flex items-center gap-1.5 bg-surface-border/20 border border-surface-border/40 px-2.5 py-0.5 rounded-full text-[11px] font-medium text-gray-300 select-none">
+                <span className="truncate max-w-[120px]">{activeTemplateName}</span>
+                {hasUnsavedChanges ? (
+                  <div className="flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                    <span className="text-[10px] text-amber-500/80 font-semibold">Edited</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="text-[10px] text-success/80 font-semibold">Saved</span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <p className="text-sm text-gray-400 mt-1">Instantly compile and preview Embedded JavaScript templates.</p>
+          </div>
+        </div>
+        
+        <div className="flex items-center gap-2 self-stretch sm:self-auto justify-end">
+          <button
+            onClick={handleNewTemplate}
+            className="flex-1 sm:flex-initial bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-300 hover:text-white font-medium py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-1.5 text-sm"
+            title="Start with new empty workspace"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            New
+          </button>
+
+          <button
+            onClick={handleQuickSave}
+            className={`flex-1 sm:flex-initial font-medium py-2 px-4 rounded-lg transition-all flex items-center justify-center gap-1.5 text-sm cursor-pointer ${hasUnsavedChanges ? "bg-accent/15 border border-accent text-accent hover:bg-accent/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
+            title="Save current workspace changes (Ctrl+S)"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            Save
+          </button>
+          
+          <button
+            onClick={handleCompile}
+            disabled={isCompiling || !!jsonError}
+            className="flex-1 sm:flex-initial bg-accent hover:bg-accent-hover text-white font-medium py-2 px-5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-accent/20 text-sm"
+            title="Compile template to visual iframe (Ctrl+Enter)"
+          >
+            {isCompiling ? (
+              <svg className="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+            )}
+            Compile
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -184,7 +527,7 @@ export default function Home() {
             <div className="flex items-center gap-2">
               <button 
                 onClick={handleFormatJson}
-                className="text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300"
+                className="text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300 cursor-pointer"
               >
                 Format
               </button>
@@ -197,7 +540,7 @@ export default function Home() {
           <textarea
             value={data}
             onChange={(e) => setData(e.target.value)}
-            className={`flex-1 p-4 bg-transparent outline-none resize-none font-mono text-sm ${jsonError ? 'border-2 border-error/50 m-1 rounded' : ''}`}
+            className={`flex-1 p-4 bg-transparent outline-none resize-none font-mono text-sm ${jsonError ? "border-2 border-error/50 m-1 rounded" : ""}`}
             placeholder={'{\n  "key": "value"\n}'}
             spellCheck={false}
           />
@@ -214,13 +557,13 @@ export default function Home() {
               <div className="flex bg-background rounded-lg p-0.5 border border-surface-border">
                 <button
                   onClick={() => setViewMode("visual")}
-                  className={`text-xs px-3 py-1 rounded-md transition-colors ${viewMode === "visual" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
+                  className={`text-xs px-3 py-1 rounded-md transition-colors cursor-pointer ${viewMode === "visual" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
                 >
                   Visual
                 </button>
                 <button
                   onClick={() => setViewMode("raw")}
-                  className={`text-xs px-3 py-1 rounded-md transition-colors ${viewMode === "raw" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
+                  className={`text-xs px-3 py-1 rounded-md transition-colors cursor-pointer ${viewMode === "raw" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
                 >
                   Raw HTML
                 </button>
@@ -228,14 +571,14 @@ export default function Home() {
               <button 
                 onClick={handleCopyOutput}
                 title="Copy Output"
-                className="p-1.5 text-gray-400 hover:text-white bg-surface-border hover:bg-surface-border/80 rounded transition-colors"
+                className="p-1.5 text-gray-400 hover:text-white bg-surface-border hover:bg-surface-border/80 rounded transition-colors cursor-pointer"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
               </button>
               <button 
                 onClick={handleOpenNewTab}
                 title="Open in new tab"
-                className="p-1.5 text-gray-400 hover:text-white bg-surface-border hover:bg-surface-border/80 rounded transition-colors"
+                className="p-1.5 text-gray-400 hover:text-white bg-surface-border hover:bg-surface-border/80 rounded transition-colors cursor-pointer"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               </button>
@@ -246,7 +589,7 @@ export default function Home() {
               <iframe
                 ref={iframeRef}
                 title="Output Preview"
-                sandbox="allow-scripts"
+                sandbox="allow-scripts allow-same-origin"
                 className="absolute inset-0 w-full h-full border-0"
               />
             ) : (
