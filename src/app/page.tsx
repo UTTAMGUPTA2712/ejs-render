@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import Editor from "@monaco-editor/react";
 
 interface SavedTemplate {
   id: string;
@@ -36,6 +37,35 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const jsonEditorRef = useRef<any>(null);
+
+  // Monaco Editor Options
+  const editorOptions = {
+    minimap: { enabled: false },
+    fontSize: 13,
+    fontFamily: "var(--font-mono), monospace",
+    lineNumbers: "on" as const,
+    automaticLayout: true,
+    scrollBeyondLastLine: false,
+    tabSize: 2,
+    wordWrap: "on" as const,
+    padding: { top: 8, bottom: 8 },
+    cursorBlinking: "smooth" as const,
+    cursorSmoothCaretAnimation: "on" as const,
+    smoothScrolling: true,
+    roundedSelection: true,
+    renderLineHighlight: "all" as const,
+    scrollbar: {
+      vertical: "visible" as const,
+      horizontal: "visible" as const,
+      verticalScrollbarSize: 8,
+      horizontalScrollbarSize: 8,
+    }
+  };
+
+  const handleJsonEditorMount = (editor: any) => {
+    jsonEditorRef.current = editor;
+  };
 
   // Load saved templates list on mount (client-side only)
   useEffect(() => {
@@ -68,13 +98,18 @@ export default function Home() {
     }
   }, [data]);
 
+  // Format JSON using Monaco's native engine
   const handleFormatJson = () => {
-    try {
-      const parsed = JSON.parse(data);
-      setData(JSON.stringify(parsed, null, 2));
-      setJsonError(null);
-    } catch (e: any) {
-      setJsonError("Cannot format invalid JSON: " + e.message);
+    if (jsonEditorRef.current) {
+      jsonEditorRef.current.getAction("editor.action.formatDocument")?.run();
+    } else {
+      try {
+        const parsed = JSON.parse(data);
+        setData(JSON.stringify(parsed, null, 2));
+        setJsonError(null);
+      } catch (e: any) {
+        setJsonError("Cannot format invalid JSON: " + e.message);
+      }
     }
   };
 
@@ -276,6 +311,13 @@ export default function Home() {
   // Filter templates list by search query
   const filteredTemplates = savedTemplates.filter((item) =>
     item.name.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const editorLoadingPlaceholder = (
+    <div className="absolute inset-0 flex items-center justify-center bg-[#1e1e1e] text-gray-500 font-mono text-xs select-none">
+      <svg className="animate-spin h-5 w-5 text-accent mr-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+      Loading Editor...
+    </div>
   );
 
   return (
@@ -501,13 +543,17 @@ export default function Home() {
               <input type="file" accept=".ejs,.txt,.html" className="hidden" onChange={(e) => handleFileUpload(e, setTemplate)} />
             </label>
           </div>
-          <textarea
-            value={template}
-            onChange={(e) => setTemplate(e.target.value)}
-            className="flex-1 p-4 bg-transparent outline-none resize-none font-mono text-sm"
-            placeholder="Enter your EJS template here..."
-            spellCheck={false}
-          />
+          <div className="flex-1 relative overflow-hidden">
+            <Editor
+              height="100%"
+              language="html"
+              theme="vs-dark"
+              value={template}
+              onChange={(val) => setTemplate(val || "")}
+              options={editorOptions}
+              loading={editorLoadingPlaceholder}
+            />
+          </div>
         </section>
 
         {/* JSON Data Section */}
@@ -537,13 +583,18 @@ export default function Home() {
               </label>
             </div>
           </div>
-          <textarea
-            value={data}
-            onChange={(e) => setData(e.target.value)}
-            className={`flex-1 p-4 bg-transparent outline-none resize-none font-mono text-sm ${jsonError ? "border-2 border-error/50 m-1 rounded" : ""}`}
-            placeholder={'{\n  "key": "value"\n}'}
-            spellCheck={false}
-          />
+          <div className="flex-1 relative overflow-hidden">
+            <Editor
+              height="100%"
+              language="json"
+              theme="vs-dark"
+              value={data}
+              onChange={(val) => setData(val || "")}
+              onMount={handleJsonEditorMount}
+              options={editorOptions}
+              loading={editorLoadingPlaceholder}
+            />
+          </div>
         </section>
 
         {/* Output Preview Section */}
