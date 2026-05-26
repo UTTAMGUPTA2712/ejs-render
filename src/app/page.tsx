@@ -1164,22 +1164,19 @@ export default function Home() {
             </div>
           </div>
           <div className="flex-1 relative bg-white dark:bg-gray-100">
-            {viewMode === "visual" ? (
-              <iframe
-                ref={iframeRef}
-                title="Output Preview"
-                sandbox="allow-scripts allow-same-origin"
-                className="absolute inset-0 w-full h-full border-0"
-              />
-            ) : (
-              <textarea
-                readOnly
-                value={htmlOutput}
-                className="absolute inset-0 w-full h-full p-4 bg-[#1e1e1e] text-[#d4d4d4] outline-none resize-none font-mono text-sm"
-              />
-            )}
-            {!htmlOutput && viewMode === "visual" && (
-              <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-sm">
+            <iframe
+              ref={iframeRef}
+              title="Output Preview"
+              sandbox="allow-scripts allow-same-origin"
+              className={`absolute inset-0 w-full h-full border-0 ${viewMode !== "visual" ? "hidden" : ""}`}
+            />
+            <textarea
+              readOnly
+              value={htmlOutput}
+              className={`absolute inset-0 w-full h-full p-4 bg-[#1e1e1e] text-[#d4d4d4] outline-none resize-none font-mono text-sm ${viewMode !== "raw" ? "hidden" : ""}`}
+            />
+            {!htmlOutput && (
+              <div className="absolute inset-0 flex items-center justify-center text-gray-400 bg-background/90 text-sm">
                 Compile to see preview
               </div>
             )}
