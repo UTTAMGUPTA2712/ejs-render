@@ -11,6 +11,183 @@ interface SavedTemplate {
   updatedAt: number;
 }
 
+// ----------------------------------------------------
+// Faker-like Mock Value Dictionary
+// ----------------------------------------------------
+function getMockValue(fieldName: string, index: number = 1): any {
+  const name = fieldName.toLowerCase();
+  
+  const mocks: Record<string, string[]> = {
+    email: ["alex.rivera@example.com", "sarah.chen@example.com", "marcus.vance@example.com"],
+    name: ["Alex Rivera", "Sarah Chen", "Marcus Vance"],
+    title: ["Implement EJS compiler with Monaco editor", "Review Kubernetes cluster config schemas", "Analyze deployment pipeline scripts"],
+    project: ["Project Padmasana", "Apollo Launchpad", "EJS Playground Pro"],
+    company: ["ZenMonk Labs", "Google DeepMind", "Antigravity Corp"],
+    date: [
+      new Date().toLocaleDateString(undefined, { dateStyle: "medium" }),
+      new Date(Date.now() + 86400000).toLocaleDateString(undefined, { dateStyle: "medium" }),
+      new Date(Date.now() + 172800000).toLocaleDateString(undefined, { dateStyle: "medium" })
+    ],
+    url: ["https://zenmonk.io", "https://antigravity.dev", "https://github.com/google/gemini"],
+    status: ["Pending", "In Progress", "Completed"],
+    description: ["Deploy build tasks safely.", "Audit and refactor backend services.", "Optimize layouts for mobile viewport stacks."],
+    city: ["San Francisco", "Austin", "New York"],
+    country: ["United States", "Canada", "United Kingdom"],
+    phone: ["+1 (555) 234-5678", "+1 (555) 876-5432", "+1 (555) 345-6789"]
+  };
+
+  const keys = Object.keys(mocks);
+  for (const key of keys) {
+    if (name.includes(key)) {
+      const idx = (index - 1) % mocks[key].length;
+      return mocks[key][idx];
+    }
+  }
+
+  // Fallbacks based on common names
+  if (name.includes("id")) return index === 1 ? "usr_8fa389d" : "usr_2da84a9";
+  if (name.includes("count") || name.includes("num") || name.includes("amount")) return index === 1 ? 5 : 12;
+  if (name.includes("is") || name.includes("has") || name.includes("active") || name.includes("enabled")) return true;
+  if (name.includes("avatar") || name.includes("logo") || name.includes("image") || name.includes("pic") || name.includes("img")) {
+    return "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&fit=crop";
+  }
+
+  // Generic key template fallback
+  return `{{${fieldName}}}`;
+}
+
+// ----------------------------------------------------
+// Smart EJS Parser & Variable Detector
+// ----------------------------------------------------
+function scanEjsVariables(template: string) {
+  const vars: string[] = [];
+  const loops: { array: string; item: string }[] = [];
+
+  // Find loops: tasks.forEach(task =>
+  const forEachRegex = /<%\s*([a-zA-Z_$][a-zA-Z0-9_$.]*)\.forEach\s*\(\s*(?:function\s*\(\s*(\w+)\s*\)|\(\s*(\w+)\s*\)|(\w+))\s*=>?\s*\{?\s*%>/g;
+  let match;
+  while ((match = forEachRegex.exec(template)) !== null) {
+    const arrayName = match[1];
+    const itemName = match[2] || match[3] || match[4];
+    if (!loops.some(l => l.array === arrayName)) {
+      loops.push({ array: arrayName, item: itemName });
+    }
+  }
+
+  // Find loops: for (let task of tasks)
+  const forOfRegex = /<%\s*(?:for|for\s*\(var|for\s*\(let|for\s*\(const)\s+(\w+)\s+(?:of|in)\s+([a-zA-Z_$][a-zA-Z0-9_$.]*)\s*\)\s*\{?\s*%>/g;
+  while ((match = forOfRegex.exec(template)) !== null) {
+    const itemName = match[1];
+    const arrayName = match[2];
+    if (!loops.some(l => l.array === arrayName)) {
+      loops.push({ array: arrayName, item: itemName });
+    }
+  }
+
+  // Find all unescaped / raw outputs <%= name %> and <%- name %>
+  const ejsTagsRegex = /<%[=-]([\s\S]*?)%>/g;
+  while ((match = ejsTagsRegex.exec(template)) !== null) {
+    const content = match[1].trim();
+    // Validate if it looks like a clean variable path
+    if (/^[a-zA-Z_$][a-zA-Z0-9_$.]*$/.test(content)) {
+      if (!vars.includes(content)) {
+        vars.push(content);
+      }
+    }
+  }
+
+  return { vars, loops };
+}
+
+function parseEjsTemplate(template: string): any {
+  const result: any = {};
+  const { vars, loops } = scanEjsVariables(template);
+
+  // Helper to set nested keys inside our result object
+  const setNestedKey = (obj: any, path: string[], value: any) => {
+    let current = obj;
+    for (let i = 0; i < path.length - 1; i++) {
+      const part = path[i];
+      if (current[part] === undefined) {
+        current[part] = {};
+      }
+      current = current[part];
+    }
+    
+    const lastPart = path[path.length - 1];
+    if (current[lastPart] === undefined) {
+      current[lastPart] = value;
+    }
+  };
+
+  // Initialize detected loops as empty arrays in result
+  loops.forEach(({ array }) => {
+    const path = array.split(".");
+    setNestedKey(result, path, []);
+  });
+
+  // Populate variables
+  vars.forEach((variable) => {
+    const parts = variable.split(".");
+    
+    // Check if this variable starts with any active loop item name
+    let handledByLoop = false;
+    for (const { array, item } of loops) {
+      if (parts[0] === item) {
+        // It belongs inside the array object!
+        const arrayPath = array.split(".");
+        
+        // Find or create the array container in result
+        let current = result;
+        for (const p of arrayPath) {
+          if (!current[p]) current[p] = [];
+          current = current[p];
+        }
+        
+        // Ensure array has at least one template item object
+        if (current.length === 0) {
+          current.push({});
+        }
+        
+        // Add the nested property to the first object in that array
+        const innerPath = parts.slice(1);
+        if (innerPath.length > 0) {
+          setNestedKey(current[0], innerPath, getMockValue(innerPath[innerPath.length - 1], 1));
+        }
+        handledByLoop = true;
+        break;
+      }
+    }
+
+    if (!handledByLoop) {
+      // Normal variable, e.g. "name", "appUrl", "user.email"
+      setNestedKey(result, parts, getMockValue(parts[parts.length - 1], 1));
+    }
+  });
+
+  // Ensure loop arrays have a second item for repeating lists tests
+  loops.forEach(({ array }) => {
+    const arrayPath = array.split(".");
+    let current = result;
+    for (const p of arrayPath) {
+      current = current[p];
+    }
+    if (Array.isArray(current) && current.length > 0) {
+      const item1 = current[0];
+      const item2: any = {};
+      Object.keys(item1).forEach((key) => {
+        item2[key] = getMockValue(key, 2); // Get second set of mock data
+      });
+      current.push(item2);
+    }
+  });
+
+  return result;
+}
+
+// ----------------------------------------------------
+// Page Component
+// ----------------------------------------------------
 export default function Home() {
   const [template, setTemplate] = useState<string>("<h1>Hello <%= name %>!</h1>\n<p>Welcome to the EJS Playground.</p>");
   const [data, setData] = useState<string>("{\n  \"name\": \"World\"\n}");
@@ -46,12 +223,29 @@ export default function Home() {
     preview: false,
   });
 
+  // Toggleable Mock Helper Pane inside JSON panel
+  const [isMockHelperOpen, setIsMockHelperOpen] = useState<boolean>(true);
+  const [detectedVars, setDetectedVars] = useState<string[]>([]);
+  const [detectedLoops, setDetectedLoops] = useState<{ array: string; item: string }[]>([]);
+  const [copysuccess, setCopySuccess] = useState<string | null>(null);
+
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const jsonEditorRef = useRef<any>(null);
 
   // Monaco Editor Instance Hooks
   const [ejsEditor, setEjsEditor] = useState<any>(null);
   const [jsonDataEditor, setJsonDataEditor] = useState<any>(null);
+
+  // Parse EJS template live in editor for sub-sidebar variables list
+  useEffect(() => {
+    try {
+      const { vars, loops } = scanEjsVariables(template);
+      setDetectedVars(vars);
+      setDetectedLoops(loops);
+    } catch (e) {
+      // Ignore intermediate syntax errors
+    }
+  }, [template]);
 
   // Trigger editor layout refresh when collapse state changes or screen resizes
   useEffect(() => {
@@ -72,7 +266,7 @@ export default function Home() {
       window.removeEventListener("resize", handleResize);
       clearTimeout(timer);
     };
-  }, [collapsed, ejsEditor, jsonDataEditor]);
+  }, [collapsed, isMockHelperOpen, ejsEditor, jsonDataEditor]);
 
   // Monaco Editor Options
   const editorOptions = {
@@ -372,6 +566,24 @@ export default function Home() {
     window.open(url, "_blank");
   };
 
+  // Auto generate Smart Mock Data
+  const handleSmartMockGenerate = () => {
+    try {
+      const generated = parseEjsTemplate(template);
+      const jsonStr = JSON.stringify(generated, null, 2);
+      setData(jsonStr);
+      setJsonError(null);
+    } catch (e: any) {
+      alert("Failed to generate smart mock data: " + e.message);
+    }
+  };
+
+  const triggerCopyNotice = (text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopySuccess(text);
+    setTimeout(() => setCopySuccess(null), 1500);
+  };
+
   // Filter templates list by search query
   const filteredTemplates = savedTemplates.filter((item) =>
     item.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -383,6 +595,18 @@ export default function Home() {
       Loading Editor...
     </div>
   );
+
+  const fakerPresetsList = [
+    { label: "👤 Name Preset", value: "\"user\": \"Alex Rivera\"" },
+    { label: "📧 Email Preset", value: "\"email\": \"alex.rivera@example.com\"" },
+    { label: "💼 Project Title", value: "\"projectTitle\": \"Project Padmasana\"" },
+    { label: "🏢 Company Name", value: "\"company\": \"ZenMonk Labs\"" },
+    { label: "📅 Current Date", value: `"date": "${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}"` },
+    { label: "🔗 Website URL", value: "\"url\": \"https://zenmonk.io\"" },
+    { label: "📞 Phone Number", value: "\"phone\": \"+1 (555) 234-5678\"" },
+    { label: "📊 Status Badge", value: "\"status\": \"Pending\"" },
+    { label: "📝 Description", value: "\"description\": \"Review active config schemas.\"" }
+  ];
 
   return (
     <div className="min-h-screen h-auto lg:h-screen lg:max-h-screen flex flex-col p-6 gap-6 relative overflow-y-auto lg:overflow-hidden w-full max-w-full overflow-x-hidden">
@@ -722,6 +946,20 @@ export default function Home() {
               )}
             </div>
             <div className="flex items-center gap-2">
+              <button
+                onClick={handleSmartMockGenerate}
+                className="text-xs bg-accent/15 border border-accent/40 text-accent hover:bg-accent/25 px-2.5 py-1 rounded transition-all flex items-center gap-1 font-semibold cursor-pointer shadow-xs"
+                title="🪄 Auto-generate nested mock data based on the variables in EJS editor!"
+              >
+                <span>🪄</span> Smart Mock
+              </button>
+              <button
+                onClick={() => setIsMockHelperOpen(!isMockHelperOpen)}
+                className={`text-xs px-2.5 py-1 rounded transition-colors cursor-pointer ${isMockHelperOpen ? "bg-surface-border text-white font-medium" : "bg-surface-border/40 text-gray-400 hover:text-white"}`}
+                title="Toggle EJS variables dictionary and Faker preset library sidebar"
+              >
+                Mock Helper
+              </button>
               <button 
                 onClick={handleFormatJson}
                 className="text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300 cursor-pointer"
@@ -749,17 +987,112 @@ export default function Home() {
               </button>
             </div>
           </div>
-          <div className="flex-1 relative overflow-hidden">
-            <Editor
-              height="100%"
-              language="json"
-              theme="vs-dark"
-              value={data}
-              onChange={(val) => setData(val || "")}
-              onMount={handleJsonEditorMount}
-              options={editorOptions}
-              loading={editorLoadingPlaceholder}
-            />
+
+          <div className="flex-1 flex overflow-hidden relative">
+            {/* Editor Container */}
+            <div className="flex-1 relative overflow-hidden h-full">
+              <Editor
+                height="100%"
+                language="json"
+                theme="vs-dark"
+                value={data}
+                onChange={(val) => setData(val || "")}
+                onMount={handleJsonEditorMount}
+                options={editorOptions}
+                loading={editorLoadingPlaceholder}
+              />
+            </div>
+
+            {/* Collapsible Interactive Smart Mock Sidebar */}
+            {isMockHelperOpen && (
+              <div className="w-64 border-l border-surface-border bg-background/40 flex flex-col h-full overflow-y-auto shrink-0 select-none animate-in slide-in-from-right duration-200">
+                <div className="p-3.5 border-b border-surface-border bg-surface-border/20 flex flex-col gap-1">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+                    Smart Mocking helper
+                  </h3>
+                  <p className="text-[10px] text-gray-400">Click EJS tags or custom presets to copy them directly to clipboard!</p>
+                </div>
+
+                {/* Detected variables row */}
+                <div className="p-3.5 border-b border-surface-border flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-gray-300 uppercase tracking-wider">Detected EJS tags</span>
+                    <span className="bg-accent/10 border border-accent/25 text-accent text-[9px] px-1.5 py-0.5 rounded-full font-semibold">
+                      {detectedVars.length + detectedLoops.length} active
+                    </span>
+                  </div>
+                  
+                  {detectedVars.length === 0 && detectedLoops.length === 0 ? (
+                    <div className="text-[11px] text-gray-500 italic py-2 text-center">No EJS tags detected. Add some to get auto-mocks!</div>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {/* Loops detected */}
+                      {detectedLoops.map((loop) => (
+                        <div key={loop.array} className="flex flex-col gap-1 border border-dashed border-accent/25 p-2 rounded-lg bg-accent/5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-accent">🔁 Array Loop</span>
+                          </div>
+                          <span 
+                            onClick={() => triggerCopyNotice(`"${loop.array}": []`)}
+                            className="text-xs font-mono text-gray-300 hover:text-white cursor-pointer bg-background/50 hover:bg-background px-1.5 py-1 rounded border border-surface-border/50 truncate flex items-center justify-between group"
+                            title="Click to copy array setup template"
+                          >
+                            <span>{loop.array}[]</span>
+                            <span className="text-[9px] text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity">Copy</span>
+                          </span>
+                        </div>
+                      ))}
+
+                      {/* Variables detected */}
+                      {detectedVars.map((v) => {
+                        const isLoopItem = detectedLoops.some(l => v.startsWith(l.item + "."));
+                        if (isLoopItem) return null; // Already grouped inside array layout
+                        return (
+                          <span
+                            key={v}
+                            onClick={() => triggerCopyNotice(`"${v}": "${getMockValue(v.split(".").pop() || "", 1)}"`)}
+                            className="text-xs font-mono text-gray-300 hover:text-white cursor-pointer bg-surface-border/20 hover:bg-surface-border/40 px-2 py-1.5 rounded truncate flex items-center justify-between group border border-surface-border/30"
+                            title={`Click to copy: "${v}": "${getMockValue(v.split(".").pop() || "", 1)}"`}
+                          >
+                            <span>{v}</span>
+                            <span className="text-[9px] text-accent opacity-0 group-hover:opacity-100 transition-opacity">Copy Tag</span>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Faker presets row */}
+                <div className="p-3.5 flex flex-col gap-2.5">
+                  <span className="text-[11px] font-bold text-gray-300 uppercase tracking-wider">Faker Mocks Presets</span>
+                  <div className="flex flex-col gap-2">
+                    {fakerPresetsList.map((preset) => (
+                      <div 
+                        key={preset.label}
+                        onClick={() => triggerCopyNotice(preset.value)}
+                        className="p-2 border border-surface-border/60 hover:border-accent/40 rounded-lg bg-surface-border/10 hover:bg-surface-border/25 cursor-pointer flex flex-col gap-1 transition-all group"
+                      >
+                        <span className="text-[11px] font-semibold text-gray-300 group-hover:text-accent flex items-center justify-between">
+                          <span>{preset.label}</span>
+                          <span className="text-[9px] text-gray-500 opacity-0 group-hover:opacity-100 transition-opacity">Copy</span>
+                        </span>
+                        <code className="text-[10px] font-mono text-gray-400 bg-background/50 p-1 rounded truncate border border-surface-border/20">{preset.value}</code>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Success Clipboard Float Toast */}
+                {copysuccess && (
+                  <div className="fixed bottom-10 right-10 bg-success/90 border border-success backdrop-blur-md text-white text-xs py-2 px-3 rounded-lg shadow-xl flex items-center gap-1.5 z-50 animate-in fade-in slide-in-from-bottom duration-150">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                    <span>Copied <b>{copysuccess.length > 25 ? copysuccess.substring(0, 25) + "..." : copysuccess}</b>!</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
 
