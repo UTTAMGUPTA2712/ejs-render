@@ -14,9 +14,20 @@ interface SavedTemplate {
 // ----------------------------------------------------
 // Faker-like Mock Value Dictionary
 // ----------------------------------------------------
+const RESERVED_IDENTIFIERS = new Set([
+  "true", "false", "null", "undefined", "NaN", "Infinity", "this", "arguments"
+]);
+
 function getMockValue(fieldName: string, index: number = 1): any {
   const name = fieldName.toLowerCase();
-  
+  // camelCase/snake_case -> lowercase tokens, so short abbreviations (id, is, has, num, pic)
+  // only match whole words instead of any substring of the field name.
+  const tokens = fieldName
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map(t => t.toLowerCase());
+
   const mocks: Record<string, string[]> = {
     email: ["alex.rivera@example.com", "sarah.chen@example.com", "marcus.vance@example.com"],
     name: ["Alex Rivera", "Sarah Chen", "Marcus Vance"],
@@ -44,11 +55,12 @@ function getMockValue(fieldName: string, index: number = 1): any {
     }
   }
 
-  // Fallbacks based on common names
-  if (name.includes("id")) return index === 1 ? "usr_8fa389d" : "usr_2da84a9";
-  if (name.includes("count") || name.includes("num") || name.includes("amount")) return index === 1 ? 5 : 12;
-  if (name.includes("is") || name.includes("has") || name.includes("active") || name.includes("enabled")) return true;
-  if (name.includes("avatar") || name.includes("logo") || name.includes("image") || name.includes("pic") || name.includes("img")) {
+  // Fallbacks based on common names (token-prefix match, e.g. "pic" matches "picture"
+  // but not "topic"; "id" matches "userId" but not "paid"/"valid"/"guidance")
+  if (tokens.some(t => t.startsWith("id"))) return index === 1 ? "usr_8fa389d" : "usr_2da84a9";
+  if (tokens.some(t => t.startsWith("count") || t.startsWith("num") || t.startsWith("amount"))) return index === 1 ? 5 : 12;
+  if (tokens.some(t => t.startsWith("is") || t.startsWith("has") || t.startsWith("active") || t.startsWith("enabled"))) return true;
+  if (tokens.some(t => t.startsWith("avatar") || t.startsWith("logo") || t.startsWith("image") || t.startsWith("pic") || t.startsWith("img"))) {
     return "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&fit=crop";
   }
 
@@ -61,16 +73,17 @@ function getMockValue(fieldName: string, index: number = 1): any {
 // ----------------------------------------------------
 function scanEjsVariables(template: string) {
   const vars: string[] = [];
-  const loops: { array: string; item: string }[] = [];
+  const loops: { array: string; item: string; index?: string }[] = [];
 
-  // Find loops: tasks.forEach(task =>
-  const forEachRegex = /<%\s*([a-zA-Z_$][a-zA-Z0-9_$.]*)\.forEach\s*\(\s*(?:function\s*\(\s*(\w+)\s*\)|\(\s*(\w+)\s*\)|(\w+))\s*=>?\s*\{?\s*%>/g;
+  // Find loops: tasks.forEach(task =>  /  tasks.forEach((task, i) =>  /  tasks.forEach(function(task, i) {
+  const forEachRegex = /<%\s*([a-zA-Z_$][a-zA-Z0-9_$.]*)\.forEach\s*\(\s*(?:function\s*\(\s*(\w+)\s*(?:,\s*(\w+)\s*)?\)|\(\s*(\w+)\s*(?:,\s*(\w+)\s*)?\)|(\w+))\s*(?:=>)?\s*\{?\s*%>/g;
   let match;
   while ((match = forEachRegex.exec(template)) !== null) {
     const arrayName = match[1];
-    const itemName = match[2] || match[3] || match[4];
+    const itemName = match[2] || match[4] || match[6];
+    const indexName = match[3] || match[5];
     if (!loops.some(l => l.array === arrayName)) {
-      loops.push({ array: arrayName, item: itemName });
+      loops.push({ array: arrayName, item: itemName, index: indexName });
     }
   }
 
@@ -84,14 +97,28 @@ function scanEjsVariables(template: string) {
     }
   }
 
+  // Loop index variables (the "i" in forEach((item, i) => ...)) are plain numbers,
+  // not data fields, so they must never leak into the generated JSON as top-level keys.
+  const indexVarNames = new Set(loops.map(l => l.index).filter((v): v is string => Boolean(v)));
+
   // Find all unescaped / raw outputs <%= name %> and <%- name %>
   const ejsTagsRegex = /<%[=-]([\s\S]*?)%>/g;
   while ((match = ejsTagsRegex.exec(template)) !== null) {
     const content = match[1].trim();
     // Validate if it looks like a clean variable path
     if (/^[a-zA-Z_$][a-zA-Z0-9_$.]*$/.test(content)) {
-      if (!vars.includes(content)) {
-        vars.push(content);
+      // "locals.x" / "this.x" are just aliases for "x" on the render data object itself
+      let path = content;
+      if (path.startsWith("locals.")) path = path.slice("locals.".length);
+      else if (path.startsWith("this.")) path = path.slice("this.".length);
+
+      const root = path.split(".")[0];
+      if (RESERVED_IDENTIFIERS.has(root) || indexVarNames.has(root)) {
+        continue;
+      }
+
+      if (!vars.includes(path)) {
+        vars.push(path);
       }
     }
   }
@@ -126,33 +153,46 @@ function parseEjsTemplate(template: string): any {
     setNestedKey(result, path, []);
   });
 
+  // Find or create the array container for a loop's (possibly dotted) array path,
+  // creating plain objects for intermediate segments and only an array for the last one.
+  const getOrCreateArrayContainer = (arrayPath: string[]) => {
+    let current = result;
+    for (let i = 0; i < arrayPath.length; i++) {
+      const p = arrayPath[i];
+      const isLast = i === arrayPath.length - 1;
+      if (isLast) {
+        if (!Array.isArray(current[p])) current[p] = [];
+      } else if (typeof current[p] !== "object" || current[p] === null || Array.isArray(current[p])) {
+        current[p] = {};
+      }
+      current = current[p];
+    }
+    return current;
+  };
+
   // Populate variables
   vars.forEach((variable) => {
     const parts = variable.split(".");
-    
+
     // Check if this variable starts with any active loop item name
     let handledByLoop = false;
     for (const { array, item } of loops) {
       if (parts[0] === item) {
         // It belongs inside the array object!
-        const arrayPath = array.split(".");
-        
-        // Find or create the array container in result
-        let current = result;
-        for (const p of arrayPath) {
-          if (!current[p]) current[p] = [];
-          current = current[p];
-        }
-        
+        const current = getOrCreateArrayContainer(array.split("."));
+
         // Ensure array has at least one template item object
         if (current.length === 0) {
           current.push({});
         }
-        
-        // Add the nested property to the first object in that array
+
         const innerPath = parts.slice(1);
         if (innerPath.length > 0) {
+          // Add the nested property to the first object in that array
           setNestedKey(current[0], innerPath, getMockValue(innerPath[innerPath.length - 1], 1));
+        } else if (typeof current[0] !== "object" || current[0] === null || Object.keys(current[0]).length === 0) {
+          // Bare item reference (e.g. <%= task %>) means the array holds primitives, not objects
+          current[0] = getMockValue(item, 1);
         }
         handledByLoop = true;
         break;
@@ -166,19 +206,31 @@ function parseEjsTemplate(template: string): any {
   });
 
   // Ensure loop arrays have a second item for repeating lists tests
-  loops.forEach(({ array }) => {
+  const cloneWithFreshMocks = (src: any): any => {
+    const out: any = {};
+    Object.keys(src).forEach((key) => {
+      const val = src[key];
+      out[key] = (val !== null && typeof val === "object" && !Array.isArray(val))
+        ? cloneWithFreshMocks(val)
+        : getMockValue(key, 2);
+    });
+    return out;
+  };
+
+  loops.forEach(({ array, item }) => {
     const arrayPath = array.split(".");
     let current = result;
     for (const p of arrayPath) {
-      current = current[p];
+      current = current?.[p];
     }
-    if (Array.isArray(current) && current.length > 0) {
-      const item1 = current[0];
-      const item2: any = {};
-      Object.keys(item1).forEach((key) => {
-        item2[key] = getMockValue(key, 2); // Get second set of mock data
-      });
-      current.push(item2);
+    if (!Array.isArray(current) || current.length === 0) return;
+
+    const item1 = current[0];
+    if (item1 !== null && typeof item1 === "object" && !Array.isArray(item1)) {
+      current.push(cloneWithFreshMocks(item1));
+    } else {
+      // Primitive-array loop: push a second mock primitive instead of Object.keys(item1)
+      current.push(getMockValue(item, 2));
     }
   });
 
