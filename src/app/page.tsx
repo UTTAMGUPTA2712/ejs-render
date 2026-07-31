@@ -606,6 +606,79 @@ export default function Home() {
     e.target.value = "";
   };
 
+  // Export the entire saved template library plus the active workspace as one JSON file
+  const handleExportConfig = () => {
+    const config = {
+      version: 1,
+      exportedAt: Date.now(),
+      savedTemplates,
+      workspace: {
+        template,
+        data,
+        activeTemplateId,
+        activeTemplateName,
+      },
+    };
+    const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ejs-playground-config-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Import a previously exported configuration file, merging templates and restoring the workspace
+  const handleImportConfig = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result;
+      if (typeof content !== "string") return;
+      try {
+        const parsed = JSON.parse(content);
+        if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.savedTemplates)) {
+          throw new Error("File does not look like a valid EJS Playground configuration.");
+        }
+
+        const unsavedWarning = hasUnsavedChanges ? " This will discard your current unsaved changes." : "";
+        if (!confirm(`Import ${parsed.savedTemplates.length} template(s) into your library and load the saved workspace?${unsavedWarning}`)) {
+          return;
+        }
+
+        // Merge imported templates into the existing library; imported entries win on id collision
+        const merged = [...savedTemplates];
+        parsed.savedTemplates.forEach((incoming: SavedTemplate) => {
+          if (!incoming || typeof incoming.id !== "string" || typeof incoming.template !== "string" || typeof incoming.data !== "string") return;
+          const idx = merged.findIndex((t) => t.id === incoming.id);
+          if (idx >= 0) merged[idx] = incoming;
+          else merged.push(incoming);
+        });
+        saveListToLocalStorage(merged);
+
+        const ws = parsed.workspace;
+        if (ws && typeof ws.template === "string" && typeof ws.data === "string") {
+          setTemplate(ws.template);
+          setData(ws.data);
+          setActiveTemplateId(typeof ws.activeTemplateId === "string" ? ws.activeTemplateId : null);
+          setActiveTemplateName(typeof ws.activeTemplateName === "string" ? ws.activeTemplateName : "Untitled Template");
+          setOriginalTemplate(ws.template);
+          setOriginalData(ws.data);
+          setError(null);
+          setHtmlOutput("");
+        }
+      } catch (err: any) {
+        alert("Failed to import configuration: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
   const handleCopyOutput = () => {
     navigator.clipboard.writeText(htmlOutput).then(() => {
       // Done
@@ -678,12 +751,32 @@ export default function Home() {
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="m20 20-1.5-3.5L15 15l-3.5-1.5L15 12l1.5-3.5L18 12l3.5 1.5-3.5 1.5Z"/><path d="M22 10v6H2v-6a2 2 0 0 1 2-2h4l2-3h4l2 3h4a2 2 0 0 1 2 2z"/><path d="M12 17a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>
             Library List
           </h2>
-          <button 
+          <button
             onClick={() => setIsSidebarOpen(false)}
             className="p-1.5 hover:bg-surface-border/50 rounded-lg transition-colors text-gray-400 hover:text-white"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           </button>
+        </div>
+
+        {/* Import / Export Configuration */}
+        <div className="flex items-center gap-2 p-3 border-b border-surface-border bg-surface-border/10">
+          <button
+            onClick={handleExportConfig}
+            title="Export your template library and current workspace as a JSON file"
+            className="flex-1 flex items-center justify-center gap-1.5 text-xs bg-surface-border hover:bg-surface-border/80 px-2.5 py-1.5 rounded-lg transition-colors text-gray-300 hover:text-white cursor-pointer"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export
+          </button>
+          <label
+            title="Import a previously exported configuration JSON file"
+            className="flex-1 flex items-center justify-center gap-1.5 text-xs bg-surface-border hover:bg-surface-border/80 px-2.5 py-1.5 rounded-lg transition-colors text-gray-300 hover:text-white cursor-pointer"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Import
+            <input type="file" accept=".json" className="hidden" onChange={handleImportConfig} />
+          </label>
         </div>
 
         {/* Library Search */}
