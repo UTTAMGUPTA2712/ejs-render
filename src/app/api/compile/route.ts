@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import ejs from "ejs";
+import juice from "juice";
 
 const MAX_PAYLOAD_SIZE = 5 * 1024 * 1024; // 5MB
+
+// Most email clients (Outlook, Gmail, etc.) strip <script> tags entirely and either
+// ignore <style>/external CSS or only support a limited subset of it. Email mode makes
+// the output safe for inboxes by dropping scripts and inlining CSS onto each element,
+// while keeping @media queries in a <style> block for clients that do support them.
+function compileForEmail(html: string): string {
+  const withoutScripts = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  return juice(withoutScripts, { preserveMediaQueries: true, removeStyleTags: true });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,7 +20,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Payload too large. Maximum size is 5MB." }, { status: 413 });
     }
 
-    const { template, data } = await req.json();
+    const { template, data, emailMode } = await req.json();
 
     if (typeof template !== "string") {
       return NextResponse.json({ error: "Invalid template format" }, { status: 400 });
@@ -29,7 +39,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const html = ejs.render(template, parsedData);
+    let html = ejs.render(template, parsedData);
+
+    if (emailMode === true) {
+      html = compileForEmail(html);
+    }
 
     return NextResponse.json({ html });
   } catch (error: any) {

@@ -248,6 +248,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"visual" | "raw">("visual");
+  const [emailMode, setEmailMode] = useState<boolean>(false);
 
   // Local Storage Library States
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
@@ -402,7 +403,7 @@ export default function Home() {
       const response = await fetch("/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ template, data }),
+        body: JSON.stringify({ template, data, emailMode }),
       });
 
       const result = await response.json();
@@ -921,6 +922,15 @@ export default function Home() {
             </button>
             
             <button
+              onClick={() => setEmailMode((prev) => !prev)}
+              className={`flex-1 sm:flex-initial font-medium py-2 px-3.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer ${emailMode ? "bg-amber-500/15 border border-amber-500 text-amber-400 hover:bg-amber-500/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
+              title="Email Mode: strips <script> tags and inlines all CSS onto elements (keeping @media in a <style> block) so the output renders correctly in email clients like Outlook and Gmail, which don't support scripts or most CSS."
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+              Email Mode
+            </button>
+
+            <button
               onClick={handleCompile}
               disabled={isCompiling || !!jsonError}
               className="flex-1 sm:flex-initial bg-accent hover:bg-accent-hover text-white font-medium py-2 px-4.5 rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-accent/20 text-xs sm:text-sm cursor-pointer"
@@ -1261,6 +1271,14 @@ export default function Home() {
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>
               Output
+              {emailMode && (
+                <span
+                  className="bg-amber-500/15 border border-amber-500/40 text-amber-400 text-[9px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wide"
+                  title="This output is compiled with scripts stripped and CSS inlined for email client compatibility"
+                >
+                  Email Safe
+                </span>
+              )}
             </h2>
             <div className="flex items-center gap-2">
               <div className="flex bg-background rounded-lg p-0.5 border border-surface-border">
