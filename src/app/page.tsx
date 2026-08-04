@@ -411,7 +411,11 @@ export default function Home() {
         throw new Error(result.error || "Compilation failed");
       }
       setHtmlOutput(result.html);
-      
+      // The Visual tab renders inside your own browser, which supports whatever CSS
+      // was there either way, so email-mode's effect (inlined styles, no <script>) is
+      // only visible in the raw markup — jump there so the change is actually seen.
+      if (emailMode) setViewMode("raw");
+
       // Update iframe content safely
       if (iframeRef.current) {
         const doc = iframeRef.current.contentDocument;
@@ -1326,6 +1330,12 @@ export default function Home() {
               </button>
             </div>
           </div>
+          {emailMode && (
+            <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-400 text-[11px] flex items-center gap-1.5">
+              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              Scripts stripped &amp; CSS inlined. Your browser renders full CSS regardless, so <b>Visual</b> may look unchanged &mdash; check <b>Raw HTML</b> for the actual diff.
+            </div>
+          )}
           <div className="flex-1 relative bg-white dark:bg-gray-100">
             <iframe
               ref={iframeRef}
