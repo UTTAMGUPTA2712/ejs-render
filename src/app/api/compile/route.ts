@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Payload too large. Maximum size is 5MB." }, { status: 413 });
     }
 
-    const { template, data, emailMode } = await req.json();
+    const { template, data } = await req.json();
 
     if (typeof template !== "string") {
       return NextResponse.json({ error: "Invalid template format" }, { status: 400 });
@@ -39,13 +39,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let html = ejs.render(template, parsedData);
+    const html = ejs.render(template, parsedData);
+    // Always compute the email-safe rendering alongside the normal one, so the
+    // "email format" view is available right after every compile without a
+    // separate pre-compile toggle to remember to flip on first.
+    const emailHtml = compileForEmail(html);
 
-    if (emailMode === true) {
-      html = compileForEmail(html);
-    }
-
-    return NextResponse.json({ html });
+    return NextResponse.json({ html, emailHtml });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || "Failed to compile template" }, { status: 500 });
   }
