@@ -237,11 +237,36 @@ function parseEjsTemplate(template: string): any {
   return result;
 }
 
+const DEFAULT_REACT_EMAIL_TEMPLATE = `import { Html, Head, Body, Container, Heading, Text, Button } from "@react-email/components";
+
+export default function Email({ name }: { name: string }) {
+  return (
+    <Html>
+      <Head />
+      <Body style={{ fontFamily: "sans-serif", backgroundColor: "#f6f6f6", padding: "24px 0" }}>
+        <Container style={{ backgroundColor: "#ffffff", padding: "32px", borderRadius: "8px" }}>
+          <Heading as="h1">Hello {name}!</Heading>
+          <Text>Welcome to the React Email Playground.</Text>
+          <Button
+            href="https://react.email"
+            style={{ background: "#000", color: "#fff", padding: "12px 20px", borderRadius: "6px" }}
+          >
+            Get Started
+          </Button>
+        </Container>
+      </Body>
+    </Html>
+  );
+}
+`;
+
 // ----------------------------------------------------
 // Page Component
 // ----------------------------------------------------
 export default function Home() {
+  const [templateMode, setTemplateMode] = useState<"ejs" | "react-email">("ejs");
   const [template, setTemplate] = useState<string>("<h1>Hello <%= name %>!</h1>\n<p>Welcome to the EJS Playground.</p>");
+  const [reactEmailCode, setReactEmailCode] = useState<string>(DEFAULT_REACT_EMAIL_TEMPLATE);
   const [data, setData] = useState<string>("{\n  \"name\": \"World\"\n}");
   const [htmlOutput, setHtmlOutput] = useState<string>("");
   const [isCompiling, setIsCompiling] = useState<boolean>(false);
@@ -400,10 +425,13 @@ export default function Home() {
     setIsCompiling(true);
     setError(null);
     try {
-      const response = await fetch("/api/compile", {
+      const isReactEmail = templateMode === "react-email";
+      const response = await fetch(isReactEmail ? "/api/compile-react-email" : "/api/compile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ template, data, emailMode }),
+        body: JSON.stringify(
+          isReactEmail ? { template: reactEmailCode, data } : { template, data, emailMode }
+        ),
       });
 
       const result = await response.json();
@@ -411,10 +439,6 @@ export default function Home() {
         throw new Error(result.error || "Compilation failed");
       }
       setHtmlOutput(result.html);
-      // The Visual tab renders inside your own browser, which supports whatever CSS
-      // was there either way, so email-mode's effect (inlined styles, no <script>) is
-      // only visible in the raw markup — jump there so the change is actually seen.
-      if (emailMode) setViewMode("raw");
 
       // Update iframe content safely
       if (iframeRef.current) {
@@ -925,14 +949,16 @@ export default function Home() {
               Save
             </button>
             
-            <button
-              onClick={() => setEmailMode((prev) => !prev)}
-              className={`flex-1 sm:flex-initial font-medium py-2 px-3.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer ${emailMode ? "bg-amber-500/15 border border-amber-500 text-amber-400 hover:bg-amber-500/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
-              title="Email Mode: strips <script> tags and inlines all CSS onto elements (keeping @media in a <style> block) so the output renders correctly in email clients like Outlook and Gmail, which don't support scripts or most CSS."
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-              Email Mode
-            </button>
+            {templateMode === "ejs" && (
+              <button
+                onClick={() => setEmailMode((prev) => !prev)}
+                className={`flex-1 sm:flex-initial font-medium py-2 px-3.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-xs sm:text-sm cursor-pointer ${emailMode ? "bg-amber-500/15 border border-amber-500 text-amber-400 hover:bg-amber-500/25" : "bg-surface border border-surface-border hover:bg-surface-border/60 text-gray-400 hover:text-white"}`}
+                title="Email Mode: strips <script> tags and inlines all CSS onto elements (keeping @media in a <style> block) so the output renders correctly in email clients like Outlook and Gmail, which don't support scripts or most CSS."
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                Email Mode
+              </button>
+            )}
 
             <button
               onClick={handleCompile}
@@ -1024,26 +1050,49 @@ export default function Home() {
           <div 
             onClick={() => togglePanel("template")}
             className="w-full lg:w-12 h-12 lg:h-full bg-surface/40 hover:bg-surface-border/40 border border-surface-border rounded-xl flex flex-row lg:flex-col items-center py-0 lg:py-5 px-4 lg:px-0 cursor-pointer transition-all duration-300 group text-gray-400 hover:text-white select-none shrink-0"
-            title="Expand EJS Template"
+            title="Expand Template"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="mr-3 lg:mr-0 mb-0 lg:mb-8 group-hover:scale-110 transition-transform text-accent"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
             <div className="font-semibold text-[10px] tracking-widest uppercase [writing-mode:horizontal-tb] lg:[writing-mode:vertical-lr] lg:rotate-180 flex items-center gap-2">
-              <span className="text-accent">EJS</span> Template
+              <span className="text-accent">{templateMode === "react-email" ? "React Email" : "EJS"}</span> Template
             </div>
           </div>
         )}
 
         {/* Template Input Section */}
         <section className={`flex flex-col bg-surface border border-surface-border rounded-xl overflow-hidden shadow-xl min-w-0 transition-all duration-300 w-full h-[450px] min-h-[350px] shrink-0 lg:flex-1 lg:w-auto lg:h-full lg:min-h-0 lg:shrink ${collapsed.template ? "hidden" : ""}`}>
-          <div className="flex items-center justify-between p-3 border-b border-surface-border bg-surface-border/30">
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/></svg>
-              EJS Template
-            </h2>
+          <div className="flex items-center justify-between p-3 border-b border-surface-border bg-surface-border/30 flex-wrap gap-2">
+            <div className="flex items-center gap-3">
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/></svg>
+                Template
+              </h2>
+              <div className="flex bg-background rounded-lg p-0.5 border border-surface-border">
+                <button
+                  onClick={() => setTemplateMode("ejs")}
+                  className={`text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer ${templateMode === "ejs" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
+                  title="Author raw EJS/HTML, rendered with the ejs package"
+                >
+                  EJS
+                </button>
+                <button
+                  onClick={() => setTemplateMode("react-email")}
+                  className={`text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer ${templateMode === "react-email" ? "bg-surface text-white shadow-sm" : "text-gray-400 hover:text-gray-200"}`}
+                  title="Author TSX components using @react-email/components, rendered with @react-email/render into table-based email-safe HTML"
+                >
+                  React Email
+                </button>
+              </div>
+            </div>
             <div className="flex items-center gap-2">
               <label className="cursor-pointer text-xs bg-surface-border hover:bg-surface-border/80 px-2 py-1 rounded transition-colors text-gray-300">
-                Upload .ejs
-                <input type="file" accept=".ejs,.txt,.html" className="hidden" onChange={(e) => handleFileUpload(e, setTemplate)} />
+                {templateMode === "react-email" ? "Upload .tsx" : "Upload .ejs"}
+                <input
+                  type="file"
+                  accept={templateMode === "react-email" ? ".tsx,.jsx,.txt" : ".ejs,.txt,.html"}
+                  className="hidden"
+                  onChange={(e) => handleFileUpload(e, templateMode === "react-email" ? setReactEmailCode : setTemplate)}
+                />
               </label>
               <div className="h-4 w-px bg-surface-border/60 mx-1" />
               <button
@@ -1063,16 +1112,29 @@ export default function Home() {
             </div>
           </div>
           <div className="flex-1 relative overflow-hidden">
-            <Editor
-              height="100%"
-              language="html"
-              theme="vs-dark"
-              value={template}
-              onChange={(val) => setTemplate(val || "")}
-              onMount={(editor) => setEjsEditor(editor)}
-              options={editorOptions}
-              loading={editorLoadingPlaceholder}
-            />
+            {templateMode === "react-email" ? (
+              <Editor
+                height="100%"
+                language="typescript"
+                theme="vs-dark"
+                value={reactEmailCode}
+                onChange={(val) => setReactEmailCode(val || "")}
+                onMount={(editor) => setEjsEditor(editor)}
+                options={editorOptions}
+                loading={editorLoadingPlaceholder}
+              />
+            ) : (
+              <Editor
+                height="100%"
+                language="html"
+                theme="vs-dark"
+                value={template}
+                onChange={(val) => setTemplate(val || "")}
+                onMount={(editor) => setEjsEditor(editor)}
+                options={editorOptions}
+                loading={editorLoadingPlaceholder}
+              />
+            )}
           </div>
         </section>
 
@@ -1275,7 +1337,14 @@ export default function Home() {
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>
               Output
-              {emailMode && (
+              {templateMode === "react-email" ? (
+                <span
+                  className="bg-purple-500/15 border border-purple-500/40 text-purple-400 text-[9px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wide"
+                  title="Rendered with @react-email/render into table-based, inline-styled markup built for email clients"
+                >
+                  React Email
+                </span>
+              ) : emailMode && (
                 <span
                   className="bg-amber-500/15 border border-amber-500/40 text-amber-400 text-[9px] px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wide"
                   title="This output is compiled with scripts stripped and CSS inlined for email client compatibility"
@@ -1330,12 +1399,6 @@ export default function Home() {
               </button>
             </div>
           </div>
-          {emailMode && (
-            <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-amber-400 text-[11px] flex items-center gap-1.5">
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-              Scripts stripped &amp; CSS inlined. Your browser renders full CSS regardless, so <b>Visual</b> may look unchanged &mdash; check <b>Raw HTML</b> for the actual diff.
-            </div>
-          )}
           <div className="flex-1 relative bg-white dark:bg-gray-100">
             <iframe
               ref={iframeRef}
