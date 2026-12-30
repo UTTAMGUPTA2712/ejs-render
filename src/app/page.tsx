@@ -32,14 +32,14 @@ function getMockValue(fieldName: string, index: number = 1): any {
     email: ["alex.rivera@example.com", "sarah.chen@example.com", "marcus.vance@example.com"],
     name: ["Alex Rivera", "Sarah Chen", "Marcus Vance"],
     title: ["Implement EJS compiler with Monaco editor", "Review Kubernetes cluster config schemas", "Analyze deployment pipeline scripts"],
-    project: ["Project Padmasana", "Apollo Launchpad", "EJS Playground Pro"],
-    company: ["ZenMonk Labs", "Google DeepMind", "Antigravity Corp"],
+    project: ["Project Sunrise", "Apollo Launchpad", "EJS Playground Pro"],
+    company: ["Acme Inc", "Google DeepMind", "Antigravity Corp"],
     date: [
       new Date().toLocaleDateString(undefined, { dateStyle: "medium" }),
       new Date(Date.now() + 86400000).toLocaleDateString(undefined, { dateStyle: "medium" }),
       new Date(Date.now() + 172800000).toLocaleDateString(undefined, { dateStyle: "medium" })
     ],
-    url: ["https://zenmonk.io", "https://antigravity.dev", "https://github.com/google/gemini"],
+    url: ["https://example.com", "https://antigravity.dev", "https://github.com/google/gemini"],
     status: ["Pending", "In Progress", "Completed"],
     description: ["Deploy build tasks safely.", "Audit and refactor backend services.", "Optimize layouts for mobile viewport stacks."],
     city: ["San Francisco", "Austin", "New York"],
@@ -730,10 +730,10 @@ export default function Home() {
   const fakerPresetsList = [
     { label: "👤 Name Preset", value: "\"user\": \"Alex Rivera\"" },
     { label: "📧 Email Preset", value: "\"email\": \"alex.rivera@example.com\"" },
-    { label: "💼 Project Title", value: "\"projectTitle\": \"Project Padmasana\"" },
-    { label: "🏢 Company Name", value: "\"company\": \"ZenMonk Labs\"" },
+    { label: "💼 Project Title", value: "\"projectTitle\": \"Project Sunrise\"" },
+    { label: "🏢 Company Name", value: "\"company\": \"Acme Inc\"" },
     { label: "📅 Current Date", value: `"date": "${new Date().toLocaleDateString(undefined, { dateStyle: "medium" })}"` },
-    { label: "🔗 Website URL", value: "\"url\": \"https://zenmonk.io\"" },
+    { label: "🔗 Website URL", value: "\"url\": \"https://example.com\"" },
     { label: "📞 Phone Number", value: "\"phone\": \"+1 (555) 234-5678\"" },
     { label: "📊 Status Badge", value: "\"status\": \"Pending\"" },
     { label: "📝 Description", value: "\"description\": \"Review active config schemas.\"" }
